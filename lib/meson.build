@@ -1,18 +1,30 @@
-flags = '-Wl,--version-script=' + meson.current_source_dir() + '/libjose.map'
+flags = []
 code = 'int main() { return 0; }'
 cc = meson.get_compiler('c')
 
-if host_machine.system() == 'freebsd'
-  if not cc.links(code, args: flags + ',--undefined-version' , name: '-Wl,--version-script=...')
+# Handle symbol visibility per platform
+if build_machine.system() == 'darwin'
+  # macOS: Skip symbol visibility restrictions for now
+  # macOS linker doesn't support the same flags as GNU ld
+  flags = []
+elif build_machine.system() == 'freebsd'
+  version_script_flags = '-Wl,--version-script=' + meson.current_source_dir() + '/libjose.map'
+  if not cc.links(code, args: version_script_flags + ',--undefined-version' , name: '-Wl,--version-script=...')
      flags = [ '-export-symbols-regex=^jose_.*' ]
+  else
+     flags = [version_script_flags]
   endif
 else
-  if not cc.links(code, args: flags, name: '-Wl,--version-script=...')
+  # Linux and other systems
+  version_script_flags = '-Wl,--version-script=' + meson.current_source_dir() + '/libjose.map'
+  if not cc.links(code, args: version_script_flags, name: '-Wl,--version-script=...')
      flags = [ '-export-symbols-regex=^jose_.*' ]
+  else
+     flags = [version_script_flags]
   endif
 endif
 
-libjose_lib = shared_library('jose',
+jose_sources = [
   'misc.c',           'misc.h',
   'cfg.c',
   'io.c',
@@ -44,6 +56,31 @@ libjose_lib = shared_library('jose',
   'openssl/rsa.c',
   'openssl/rsaes.c',
   'openssl/rsassa.c',
+]
+
+mlkem_opt = get_option('mlkem')
+if not mlkem_opt.disabled()
+  has_mlkem = cc.compiles(
+    '''
+    #include <openssl/opensslv.h>
+    #if OPENSSL_VERSION_NUMBER < 0x30500000L
+    #error "OpenSSL >= 3.5 required for ML-KEM"
+    #endif
+    int main(void) { return 0; }
+    ''',
+    dependencies: libcrypto,
+    name: 'ML-KEM support (OpenSSL >= 3.5)',
+  )
+
+  if has_mlkem
+    jose_sources += 'openssl/mlkem.c'
+  elif mlkem_opt.enabled()
+    error('ML-KEM support requires OpenSSL >= 3.5')
+  endif
+endif
+
+libjose_lib = shared_library('jose',
+  jose_sources,
 
   include_directories: incdir,
   dependencies: [zlib, jansson, libcrypto, threads],

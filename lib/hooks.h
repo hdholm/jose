@@ -20,7 +20,11 @@
 #include <jose/jws.h>
 #include <jose/jwe.h>
 
+/* The most compressed data that the inflater takes in, and the most that
+ * it gives out. The second is ten times the first, which leaves room for
+ * any payload that is worth compressing. */
 #define MAX_COMPRESSED_SIZE (256*1024)
+#define MAX_DECOMPRESSED_SIZE (10 * MAX_COMPRESSED_SIZE)
 
 typedef enum {
     JOSE_HOOK_JWK_KIND_NONE = 0,
@@ -39,7 +43,8 @@ typedef enum {
     JOSE_HOOK_ALG_KIND_ENCR,
     JOSE_HOOK_ALG_KIND_COMP,
     JOSE_HOOK_ALG_KIND_EXCH,
-    JOSE_HOOK_ALG_KIND_LAST = JOSE_HOOK_ALG_KIND_EXCH
+    JOSE_HOOK_ALG_KIND_KEM,
+    JOSE_HOOK_ALG_KIND_LAST = JOSE_HOOK_ALG_KIND_KEM
 } jose_hook_alg_kind_t;
 
 typedef struct jose_hook_jwk jose_hook_jwk_t;
@@ -169,6 +174,18 @@ struct jose_hook_alg {
             (*exc)(const jose_hook_alg_t *alg, jose_cfg_t *cfg,
                    const json_t *prv, const json_t *pub);
         } exch;
+
+        struct {
+            const char *prm;
+
+            json_t *
+            (*enc)(const jose_hook_alg_t *alg, jose_cfg_t *cfg,
+                   const json_t *pub);
+
+            json_t *
+            (*dec)(const jose_hook_alg_t *alg, jose_cfg_t *cfg,
+                   const json_t *prv, const json_t *ct);
+        } kem;
     };
 };
 

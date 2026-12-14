@@ -79,7 +79,7 @@ setup(const EVP_CIPHER *cph, jose_cfg_t *cfg, const json_t *jwe,
         if (push(ecc, NULL, &tmp, (uint8_t *) ".", 1) <= 0)
             goto error;
 
-        if (push(ecc, NULL, &tmp, (uint8_t *) aad, prtl) <= 0)
+        if (push(ecc, NULL, &tmp, (uint8_t *) aad, aadl) <= 0)
             goto error;
     }
 
@@ -97,7 +97,7 @@ io_free(jose_io_t *io)
     EVP_CIPHER_CTX_free(i->cctx);
     jose_io_decref(i->next);
     json_decref(i->json);
-    free(i);
+    jose_free(i);
 }
 
 static bool
@@ -162,7 +162,7 @@ dec_feed(jose_io_t *io, const void *in, size_t len)
         if (EVP_DecryptUpdate(i->cctx, pt, &l, &ct[j], 1) <= 0)
             goto egress;
 
-        if (i->next->feed(i->next, pt, l) != (size_t) l)
+        if (!i->next->feed(i->next, pt, l))
             goto egress;
     }
 
@@ -305,7 +305,7 @@ alg_encr_enc(const jose_hook_alg_t *alg, jose_cfg_t *cfg, json_t *jwe,
     if (RAND_bytes(iv, sizeof(iv)) <= 0)
         return NULL;
 
-    i = calloc(1, sizeof(*i));
+    i = jose_calloc(1, sizeof(*i));
     if (!i)
         return NULL;
 
@@ -350,7 +350,7 @@ alg_encr_dec(const jose_hook_alg_t *alg, jose_cfg_t *cfg, const json_t *jwe,
     if (jose_b64_dec(json_object_get(jwe, "iv"), iv, sizeof(iv)) != sizeof(iv))
         return NULL;
 
-    i = calloc(1, sizeof(*i));
+    i = jose_calloc(1, sizeof(*i));
     if (!i)
         return NULL;
 

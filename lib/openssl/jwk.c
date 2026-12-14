@@ -140,6 +140,9 @@ jose_openssl_jwk_from_RSA(jose_cfg_t *cfg, const RSA *key)
 json_t *
 jose_openssl_jwk_from_EC_KEY(jose_cfg_t *cfg, const EC_KEY *key)
 {
+    if (!key)
+        return NULL;
+
     return jose_openssl_jwk_from_EC_POINT(
         cfg,
         EC_KEY_get0_group(key),
@@ -254,19 +257,19 @@ jose_openssl_jwk_to_EVP_PKEY(jose_cfg_t *cfg, const json_t *jwk)
         if (len == SIZE_MAX)
             return NULL;
 
-        buf = malloc(len);
+        buf = jose_malloc(len);
         if (!buf)
             return NULL;
 
         if (jose_b64_dec(json_object_get(jwk, "k"), buf, len) != len) {
             OPENSSL_cleanse(buf, len);
-            free(buf);
+            jose_free(buf);
             return NULL;
         }
 
         key = EVP_PKEY_new_mac_key(EVP_PKEY_HMAC, NULL, buf, len);
         OPENSSL_cleanse(buf, len);
-        free(buf);
+        jose_free(buf);
         return key;
 
     default: return NULL;
@@ -312,7 +315,8 @@ jose_openssl_jwk_to_RSA(jose_cfg_t *cfg, const json_t *jwk)
     DP = bn_decode_json(dp);
     DQ = bn_decode_json(dq);
     QI = bn_decode_json(qi);
-    if ((!n || N) && (!e || E) && (!p || P) && (!q || Q) &&
+    if ((!n || N) && (!e || E) && (!d || D) &&
+        (!p || P) && (!q || Q) &&
         (!dp || DP) && (!dq || DQ) && (!qi || QI)) {
         if (RSA_set0_key(rsa, N, E, D) > 0) {
             N = NULL;
@@ -339,11 +343,12 @@ jose_openssl_jwk_to_RSA(jose_cfg_t *cfg, const json_t *jwk)
 
     BN_free(N);
     BN_free(E);
-    BN_free(P);
-    BN_free(Q);
-    BN_free(DP);
-    BN_free(DQ);
-    BN_free(QI);
+    BN_clear_free(D);
+    BN_clear_free(P);
+    BN_clear_free(Q);
+    BN_clear_free(DP);
+    BN_clear_free(DQ);
+    BN_clear_free(QI);
     return NULL;
 }
 

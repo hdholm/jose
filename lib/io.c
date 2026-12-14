@@ -23,6 +23,9 @@ typedef struct {
     jose_io_t io;
     void **buf;
     size_t *len;
+    uint8_t *own; /* The buffer, for as long as *buf still points at it. */
+    size_t use;   /* How much of it holds data. */
+    size_t cap;   /* How much of it there is. */
 } io_malloc_t;
 
 typedef struct {
@@ -78,18 +81,52 @@ static bool
 malloc_feed(jose_io_t *io, const void *in, size_t len)
 {
     io_malloc_t *i = containerof(io, io_malloc_t, io);
-    uint8_t *tmp = NULL;
 
     if (len == 0)
         return true;
 
-    tmp = realloc(*i->buf, *i->len + len);
-    if (!tmp)
+    /* The caller may take the buffer at any time by clearing *buf (see
+     * jose_io_malloc_steal()). Whatever is fed after that starts a new
+     * buffer; the one taken is no longer ours to write to or to free. */
+    if (*i->buf != i->own) {
+        i->own = NULL;
+        i->use = 0;
+        i->cap = 0;
+        *i->len = 0;
+    }
+
+    if (len > SIZE_MAX - i->use)
         return false;
 
-    memcpy(&tmp[*i->len], in, len);
-    *i->buf = tmp;
-    *i->len += len;
+    if (len > i->cap - i->use) {
+        size_t cap = i->cap > SIZE_MAX / 2 ? SIZE_MAX : i->cap * 2;
+        uint8_t *tmp = NULL;
+
+        if (cap < i->use + len)
+            cap = i->use + len;
+
+        /* Grow by doubling, so that the cost of many small feeds stays
+         * linear. This is not done with jose_realloc(): when that moves
+         * the buffer it frees the old one as it is, which leaves a copy
+         * of the contents, often plaintext, behind on the heap. */
+        tmp = jose_malloc(cap);
+        if (!tmp)
+            return false;
+
+        if (i->own) {
+            memcpy(tmp, i->own, i->use);
+            zero(i->own, i->cap);
+            jose_free(i->own);
+        }
+
+        i->own = tmp;
+        i->cap = cap;
+        *i->buf = tmp;
+    }
+
+    memcpy(&i->own[i->use], in, len);
+    i->use += len;
+    *i->len = i->use;
     return true;
 }
 
@@ -104,14 +141,16 @@ malloc_free(jose_io_t *io)
 {
     io_malloc_t *i = containerof(io, io_malloc_t, io);
 
-    if (i->buf && *i->buf && i->len) {
-        zero(*i->buf, *i->len);
-        free(*i->buf);
+    /* The buffer is ours to release unless the caller took it. */
+    if (i->own && *i->buf == i->own) {
+        zero(i->own, i->cap);
+        jose_free(i->own);
+        *i->buf = NULL;
         *i->len = 0;
     }
 
     zero(i, sizeof(*i));
-    free(i);
+    jose_free(i);
 }
 
 jose_io_t *
@@ -123,9 +162,11 @@ jose_io_malloc(jose_cfg_t *cfg, void **buf, size_t *len)
     if (!buf || !len)
         return NULL;
 
-    i = calloc(1, sizeof(*i));
+    i = jose_malloc(sizeof(*i));
     if (!i)
         return NULL;
+
+    memset(i, 0, sizeof(*i));
 
     io = jose_io_incref(&i->io);
     io->feed = malloc_feed;
@@ -134,6 +175,10 @@ jose_io_malloc(jose_cfg_t *cfg, void **buf, size_t *len)
 
     i->buf = buf;
     i->len = len;
+
+    /* Both are outputs. Start from a known state, whatever they held. */
+    *buf = NULL;
+    *len = 0;
     return jose_io_incref(io);
 }
 
@@ -172,7 +217,7 @@ buffer_free(jose_io_t *io)
 {
     io_buffer_t *i = containerof(io, io_buffer_t, io);
     zero(i, sizeof(*i));
-    free(i);
+    jose_free(i);
 }
 
 jose_io_t *
@@ -184,9 +229,11 @@ jose_io_buffer(jose_cfg_t *cfg, void *buf, size_t *len)
     if (!buf || !len)
         return NULL;
 
-    i = calloc(1, sizeof(*i));
+    i = jose_malloc(sizeof(*i));
     if (!i)
         return NULL;
+
+    memset(i, 0, sizeof(*i));
 
     io = jose_io_incref(&i->io);
     io->feed = buffer_feed;
@@ -219,7 +266,7 @@ file_free(jose_io_t *io)
 {
     io_file_t *i = containerof(io, io_file_t, io);
     zero(i, sizeof(*i));
-    free(i);
+    jose_free(i);
 }
 
 jose_io_t *
@@ -231,9 +278,11 @@ jose_io_file(jose_cfg_t *cfg, FILE *file)
     if (!file)
         return NULL;
 
-    i = calloc(1, sizeof(*i));
+    i = jose_malloc(sizeof(*i));
     if (!i)
         return NULL;
+
+    memset(i, 0, sizeof(*i));
 
     io = jose_io_incref(&i->io);
     io->feed = file_feed;
@@ -301,7 +350,7 @@ plex_free(jose_io_t *io)
         jose_io_decref(i->nexts[j]);
 
     zero(i, sizeof(*i));
-    free(i);
+    jose_free(i);
 }
 
 jose_io_t *
@@ -314,9 +363,11 @@ jose_io_multiplex(jose_cfg_t *cfg, jose_io_t **nexts, bool all)
     while (nexts && nexts[nnexts])
         nnexts++;
 
-    i = calloc(1, sizeof(*i) + sizeof(jose_io_t *) * nnexts);
+    i = jose_malloc(sizeof(*i) + sizeof(jose_io_t *) * nnexts);
     if (!i)
         return NULL;
+
+    memset(i, 0, sizeof(*i) + sizeof(jose_io_t *) * nnexts);
 
     io = jose_io_incref(&i->io);
     io->feed = plex_feed;

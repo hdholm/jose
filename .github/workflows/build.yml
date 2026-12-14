@@ -20,8 +20,8 @@ jobs:
           - clang
         os:
           - fedora:latest
+          - quay.io/centos/centos:stream10
           - quay.io/centos/centos:stream9
-          - quay.io/centos/centos:stream10-development
           - debian:testing
           - debian:latest
           - ubuntu:rolling
@@ -42,7 +42,7 @@ jobs:
             os: ubuntu:devel
             stable: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Show OS information
         run: |
@@ -90,7 +90,7 @@ jobs:
           - gcc
           - clang
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Show OS information
         run: |
